@@ -1,5 +1,6 @@
 package lab2.gui;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
@@ -18,6 +19,7 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import lab2.exception.SerialException;
+import lab2.exception.TicketServiceException;
 import lab2.generator.TicketGenerator;
 import lab2.generator.TicketGeneratorTask;
 import lab2.heap.BinHeap;
@@ -28,8 +30,14 @@ import lab2.io.serializable.SchemaVersions;
 import lab2.io.serializable.binary.BinSerializable;
 import lab2.io.serializable.json.JsonSerializer;
 import lab2.io.serializable.Serializer;
+import lab2.spring.SpringConfig;
+import lab2.spring.TicketService;
 import lab2.tickets.*;
 import javafx.scene.control.ScrollPane;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.ConfigurableApplicationContext;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -38,24 +46,29 @@ import java.time.format.DateTimeParseException;
 import java.util.Comparator;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
+
 import static lab2.io.serializable.SchemaVersions.CURRENT_VERSION;
 import static lab2.io.serializable.SchemaVersions.MIN_SUPPORTED_VERSION;
 
 public class MainGui extends Application {
-    private BinHeap<Ticket> binHeap;
     private static final int MAX_TABLE_ITEMS = 1000;
     private static final int MAX_TICKETS = 20000000;
     private int countUrgent = 0;
     private boolean heapWriteLocked = false;
     private int activeSaves = 0;
-    private Comparator<Ticket> comparator= (ticket1, ticket2) -> {
-        int res = Integer.compare(ticket1.getPriority(), ticket2.getPriority());
-        if (res == 0) {
-            res = ticket1.getTime().compareTo(ticket2.getTime());
-        }
-        return res;
-    };
+    private TicketService service;
+    private ConfigurableApplicationContext context;
+    @Override
+    public void init(){
 
+        context = SpringApplication.run(SpringConfig.class);
+        service=context.getBean(TicketService.class);
+    }
+    @Override
+    public void stop(){
+        context.close();
+    }
     private static class TicketForm {
         final Dialog<ButtonType> dialog = new Dialog<>();
         final ComboBox<TicketType> comboType = new ComboBox<>();
@@ -71,7 +84,6 @@ public class MainGui extends Application {
 
     @Override
     public void start(Stage stage) {
-        binHeap = createHeap();
         BorderPane borderPane = new BorderPane();
         TableView<Ticket> table = new TableView<>();
         TicketTableConfig.config(table);
@@ -162,6 +174,9 @@ public class MainGui extends Application {
         editable.setOnAction(event -> {
             handleEdit(table, array, canvas);
         });
+        service.addListener(()->{
+            Platform.runLater(()->refreshView(array,canvas));
+        });
         Scene scene = new Scene(borderPane, 1200, 800);
         stage.setTitle("Patients Tickets");
         stage.setScene(scene);
@@ -173,21 +188,11 @@ public class MainGui extends Application {
         try {
             int num;
             num = Integer.parseInt(text);
-            int lastindex = binHeap.search((ticket) -> {
-                if (ticket.getCardNumber() == num) {
-                    return true;
-                }
-                return false;
-            });
-            canvas.redraw(binHeap);
-            if (lastindex == -1) {
-                Alert alert = errAlert("Search", null, "Tickets not found");
-                alert.showAndWait();
-            } else {
-                Alert alert = infoAlertTicket("Search result", null, binHeap.get(lastindex), "Search Ticket: ");
-                alert.showAndWait();
-            }
-        } catch (NumberFormatException e) {
+            Ticket ticket = service.findById(num);
+            canvas.redraw(service.getHeap());
+            Alert alert = infoAlertTicket("Search result", null, ticket, "Search Ticket: ");
+            alert.showAndWait();
+        } catch (TicketServiceException | NumberFormatException e){
             Alert alert = errAlert("Error", e.getClass().toString(), e.getMessage());
             alert.showAndWait();
         }
@@ -208,11 +213,12 @@ public class MainGui extends Application {
             dialog.getDialogPane().setPadding(new Insets(50));
             Optional<ButtonType> showRes = dialog.showAndWait();
             if (showRes.isPresent() && showRes.get() == ButtonType.OK) {
-                int pr = prior.getValue();
-                int index = binHeap.search(ticket);
-                ticket.setPriority(pr);
-                binHeap.updatePosition(index);
-                refreshView(array, canvas);
+                try {
+                    service.changePriority(ticket.getCardNumber(),prior.getValue());
+                }catch (TicketServiceException e){
+                    errAlert("Ticket Exception", null, e.getMessage()).showAndWait();
+                }
+
             }
         } else {
             errAlert("Item is null", null, "Selected item is null").showAndWait();
@@ -225,11 +231,10 @@ public class MainGui extends Application {
             if (selected == null) {
                 throw new IllegalArgumentException("Field is null");
             }
-            binHeap.remove(selected);
+            service.delete(selected.getCardNumber());
             Alert alert = infoAlertTicket("Delete Ticket", "Ticket was deleted", selected, "Deleted element: ");
-            refreshView(array, canvas);
             alert.showAndWait();
-        } catch (IllegalArgumentException e) {
+        } catch (TicketServiceException | IllegalArgumentException e) {
             Alert alert = errAlert("Incorrect argument", null, e.getMessage());
             alert.showAndWait();
         }
@@ -237,25 +242,23 @@ public class MainGui extends Application {
 
     private void handleNext(ObservableList<Ticket> array, HeapVisualizer canvas) {
         try {
-            Ticket ticket = binHeap.pop();
+            Ticket ticket = service.next();
             Alert alert = infoAlertTicket("Next Ticket", "The most urgent ticket", ticket, "Next Ticket: ");
-            refreshView(array, canvas);
             alert.showAndWait();
-        } catch (NoSuchElementException e) {
+        } catch (TicketServiceException | NoSuchElementException e) {
             Alert alert = errAlert("Heap is empty", null, e.getMessage());
             alert.showAndWait();
         }
     }
 
     private void handleAdd(ObservableList<Ticket> array, HeapVisualizer canvas) {
-        TicketForm form = editdialog("add Field");
+        TicketForm form = editdialog("add Field",false);
         Optional<ButtonType> showres = form.dialog.showAndWait();
         if (showres.isPresent() && showres.get() == ButtonType.OK) {
             try {
-                Ticket res = applyTicketForm(form);
-                binHeap.add(res);
-                refreshView(array, canvas);
-            } catch (IllegalArgumentException | DateTimeParseException e) {
+                Ticket res = applyTicketForm(form,false,0);
+                service.add(res);
+            } catch (TicketServiceException | IllegalArgumentException | DateTimeParseException e) {
                 Alert alert = errAlert("Incorrect argument", null, e.getMessage());
                 alert.showAndWait();
             }
@@ -265,15 +268,7 @@ public class MainGui extends Application {
     private void handleUrgent(TextField mostK) {
         try {
             int num = Integer.parseInt(mostK.getText().trim());
-            if (num <= 0 || num > binHeap.getSize()) {
-                throw new IllegalArgumentException("Incorrect value");
-            }
-            Ticket[] tickets = new Ticket[num];
-            BinHeap<Ticket> copy = binHeap.copy();
-            copy.clearTrace();
-            for (int i = 0; i < num; i++) {
-                tickets[i] = copy.pop();
-            }
+            Ticket[] tickets = service.mostUrgent(num);
             countUrgent = 0;
             Dialog<Void> dialog = new Dialog<>();
             dialog.setTitle("Most urgent tickets");
@@ -309,14 +304,14 @@ public class MainGui extends Application {
             dialog.getDialogPane().setPrefSize(420, 330);
             content.setPadding(new Insets(20));
             dialog.showAndWait();
-        } catch (IllegalArgumentException e) {
+        } catch (TicketServiceException | IllegalArgumentException e) {
             Alert alert = errAlert(e.getClass().toString(), null, e.getMessage());
             alert.showAndWait();
         }
     }
 
     private void handleMerge(Button loadcsv, Button generate, Button merge, Button add, Button editable, Button delete, Button nextTicket, Button changeP, Button cancel, TableView<Ticket> table, Stage stage, ProgressBar progressBar, Label percentProgress, ObservableList<Ticket> array, HeapVisualizer canvas) {
-        if (binHeap == null) {
+        if (service.getHeap() == null) {
             Alert alert = errAlert("Merge error", null, "Main queue is not created");
             alert.showAndWait();
             return;
@@ -344,34 +339,21 @@ public class MainGui extends Application {
                 if (secondHeap == null) {
                     throw new IllegalArgumentException("Second queue is null");
                 }
-                BinHeap<Ticket> result = binHeap.merge(secondHeap);
                 sourceVersion[0] = res.getLoadVersion();
                 updateProgress(1, 1);
-                return result;
+                return secondHeap;
             }
         };
         progressBar.progressProperty().bind(mergeTask.progressProperty());
         percentProgress.textProperty().bind(mergeTask.progressProperty().multiply(100).asString("%.2f%%"));
         mergeTask.setOnSucceeded(event -> {
             int version = sourceVersion[0];
+            Runnable unlockControls = () -> setMergeControls(false, loadcsv, generate, merge, add, editable, delete, nextTicket, changeP, cancel, table);
             if (version < SchemaVersions.CURRENT_VERSION) {
-                boolean accepted = confirmMigration("Migration confirmation", "File version: " + version + ". Migrate to version " + SchemaVersions.CURRENT_VERSION + "?\n\n" + "Missing fields will be filled with default values.");
-                if (!accepted) {
-                    setMergeControls(false, loadcsv, generate, merge, add, editable, delete, nextTicket, changeP, cancel, table);
-                    unBind(progressBar, percentProgress, "Canceled", 1);
-                    return;
-                }
+                boolean accepted = confirmMigration("Migration confirmation", "File version: " + version + ". Migrate to version " + SchemaVersions.CURRENT_VERSION + "?");
+                if (!accepted) {unlockControls.run();unBind(progressBar, percentProgress, "Canceled", 0);return;}
             }
-            unBind(progressBar, percentProgress, "100%", 1);
-            binHeap = mergeTask.getValue();
-            binHeap.clearTrace();
-            refreshView(array, canvas);
-            Alert alert = new Alert(Alert.AlertType.INFORMATION);
-            alert.setTitle("Merge");
-            alert.setHeaderText("Queues merged successfully");
-            alert.setContentText("Tickets after merge: " + binHeap.getSize());
-            alert.show();
-            setMergeControls(false, loadcsv, generate, merge, add, editable, delete, nextTicket, changeP, cancel, table);
+            startMergeTask(mergeTask.getValue(), progressBar, percentProgress, array, canvas, cancel, unlockControls);
         });
         mergeTask.setOnCancelled(event -> {
             unBind(progressBar, percentProgress, "canceled", 0);
@@ -385,8 +367,7 @@ public class MainGui extends Application {
         mergeTask.setOnFailed(event -> {
             unBind(progressBar, percentProgress, "failed", 0);
             Throwable exception = mergeTask.getException();
-            Alert alert = errAlert(exception.getClass().toString(), null, exception.getMessage());
-            alert.showAndWait();
+            errAlert(exception.getClass().toString(), null, exception.getMessage()).showAndWait();
             setMergeControls(false, loadcsv, generate, merge, add, editable, delete, nextTicket, changeP, cancel, table);
         });
 
@@ -397,14 +378,47 @@ public class MainGui extends Application {
         thread.setDaemon(true);
         thread.start();
     }
-
+    private void startMergeTask(BinHeap<Ticket> other, ProgressBar progressBar, Label percentProgress, ObservableList<Ticket> array, HeapVisualizer canvas, Button cancel, Runnable unlockControls) {
+        unBind(progressBar, percentProgress, "Merging...", -1);
+        cancel.setDisable(true);
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() {
+                service.merge(other);
+                return null;
+            }
+        };
+        task.setOnSucceeded(event -> {
+            try {
+                unBind(progressBar, percentProgress, "100%", 1);
+                Alert alert = new Alert(Alert.AlertType.INFORMATION);
+                alert.setTitle("Merge");
+                alert.setHeaderText("Queues merged successfully");
+                alert.setContentText("Tickets after merge: " + service.getHeap().getSize());
+                alert.show();
+            } finally {
+                unlockControls.run();
+            }
+        });
+        task.setOnFailed(event -> {
+            try {
+                unBind(progressBar, percentProgress, "Failed", 0);
+                errAlert("Merge Exception", null, task.getException().getMessage()).showAndWait();
+            } finally {
+                unlockControls.run();
+            }
+        });
+        Thread thread = new Thread(task);
+        thread.setDaemon(true);
+        thread.start();
+    }
     private void handleEdit(TableView<Ticket> table, ObservableList<Ticket> array, HeapVisualizer canvas) {
         Ticket selected = table.getSelectionModel().getSelectedItem();
         try {
             if (selected == null) {
                 throw new IllegalArgumentException("Field is null");
             }
-            TicketForm form = editdialog("edit Field");
+            TicketForm form = editdialog("edit Field",true);
             form.comboType.setDisable(true);
             form.cardNum.setText(String.valueOf(selected.getCardNumber()));
             form.name.setText(selected.getName());
@@ -422,28 +436,13 @@ public class MainGui extends Application {
             }
             Optional<ButtonType> showres = form.dialog.showAndWait();
             if (showres.isPresent() && showres.get() == ButtonType.OK) {
-                Ticket ticket = applyTicketForm(form);
+                Ticket ticket = applyTicketForm(form,true,selected.getCardNumber());
                 if (getStringTicketInfo(selected).equals(getStringTicketInfo(ticket))) {
                     return;
                 }
-                int index = binHeap.search(selected);
-
-                selected.setCardNumber(ticket.getCardNumber());
-                selected.setName(ticket.getName());
-                selected.setOffice(ticket.getOffice());
-                selected.setPriority(ticket.getPriority());
-                selected.setTime(ticket.getTime());
-                selected.setComment(ticket.getComment());
-                selected.setConfirmed(ticket.isConfirmed());
-
-                if (selected instanceof HomeTicket oldHome &&
-                        ticket instanceof HomeTicket newHome) {
-                    oldHome.setAdres(newHome.getAdres());
-                }
-                binHeap.updatePosition(index);
-                refreshView(array, canvas);
+                service.update(ticket,ticket.getCardNumber());
             }
-        } catch (IllegalArgumentException | DateTimeParseException | NoSuchElementException e) {
+        } catch (TicketServiceException | IllegalArgumentException | DateTimeParseException | NoSuchElementException e) {
             Alert alert = errAlert("Incorrect argument", null, e.getMessage());
             alert.showAndWait();
         }
@@ -455,7 +454,7 @@ public class MainGui extends Application {
             if(count>MAX_TICKETS||count<=0){
                 throw new IllegalArgumentException("Incorrect value");
             }
-            TicketGeneratorTask ticketGeneratorTask = new TicketGeneratorTask(new TicketGenerator(), createHeap(), count);
+            TicketGeneratorTask ticketGeneratorTask = new TicketGeneratorTask(new TicketGenerator(), service.createHeap(), count);
             Thread thread = new Thread(ticketGeneratorTask);
             progressBar.progressProperty().bind(ticketGeneratorTask.progressProperty());
             percentProgress.textProperty().bind(ticketGeneratorTask.progressProperty().multiply(100).asString("%.2f%%"));
@@ -477,8 +476,7 @@ public class MainGui extends Application {
             });
             ticketGeneratorTask.setOnSucceeded((event) -> {
                 unBind(progressBar, percentProgress, "100%", 1);
-                binHeap = ticketGeneratorTask.getValue();
-                refreshView(array, canvas);
+                service.replaceAll(ticketGeneratorTask.getValue());
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("Generation");
                 alert.setHeaderText("Generation tickets");
@@ -533,7 +531,7 @@ public class MainGui extends Application {
                     setMergeControls(false, loadCsv, generate, merge, add, editable, delete, nextTicket, changeP, cancel, table);
                     return;
                 }
-                binHeap = res.getTickets();
+                service.replaceAll(res.getTickets());
                 refreshView(array, canvas);
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("Load information");
@@ -581,7 +579,7 @@ public class MainGui extends Application {
                 @Override
                 protected BinHeap<Ticket> call() throws Exception {
 
-                    BinHeap<Ticket> res = serializer.load(file.toPath(),comparator);
+                    BinHeap<Ticket> res = serializer.load(file.toPath(),service.getComparator());
                     return res;
                 }
             };
@@ -599,9 +597,8 @@ public class MainGui extends Application {
                 }
                 progressBar.setProgress(1);
                 percentProgress.setText("100%");
-                binHeap = load.getValue();
-                binHeap.clearTrace();
-                refreshView(array, canvas);
+                service.replaceAll(load.getValue());
+                service.getHeap().clearTrace();
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("Load information");
                 alert.setHeaderText("Table is successful loaded");
@@ -741,7 +738,7 @@ public class MainGui extends Application {
             edit.setDisable(true);
             changeP.setDisable(true);
             saveButton.setDisable(true);
-            BinHeap<Ticket> snapshot = binHeap.copy();
+            BinHeap<Ticket> snapshot = service.getHeap();
             Task<Void> save = new Task<Void>() {
                 @Override
                 protected Void call() throws Exception {
@@ -815,8 +812,9 @@ public class MainGui extends Application {
     }
 
     private void refreshView(ObservableList<Ticket> array, HeapVisualizer canvas) {
-        refreshTable(array);
-        canvas.redraw(binHeap);
+        BinHeap<Ticket> tickets = service.getHeap();
+        refreshTable(array,tickets);
+        canvas.redraw(tickets);
     }
 
     private void listenerTableProperty(TableView<Ticket> table, Button delete, Button editable, Button changeP) {
@@ -852,11 +850,11 @@ public class MainGui extends Application {
         return alert;
     }
 
-    private void refreshTable(ObservableList<Ticket> array) {
+    private void refreshTable(ObservableList<Ticket> array,BinHeap<Ticket> heap) {
         array.clear();
-        int size = Math.min(binHeap.getSize(), MAX_TABLE_ITEMS);
+        int size = Math.min(heap.getSize(), MAX_TABLE_ITEMS);
         for (int i = 0; i < size; i++) {
-            array.add(binHeap.get(i));
+            array.add(heap.get(i));
         }
     }
 
@@ -892,7 +890,7 @@ public class MainGui extends Application {
         }
         return info;
     }
-    private TicketForm editdialog(String title) {
+    private TicketForm editdialog(String title,boolean edit) {
         TicketForm form = new TicketForm();
         GridPane grid = new GridPane();
         form.dialog.setTitle(title);
@@ -927,23 +925,22 @@ public class MainGui extends Application {
         form.dialog.setWidth(800);
         form.dialog.setHeight(600);
         form.address.setDisable(true);
+        form.cardNum.setDisable(edit);
         form.comboType.setOnAction(event2 -> {
             TicketType typed = form.comboType.getValue();
-            if (typed == TicketType.REGULAR) {
-                form.address.setDisable(true);
-            } else {
-                form.address.setDisable(false);
-            }
+            form.address.setDisable(typed == TicketType.REGULAR);
         });
         return form;
     }
 
-    private BinHeap<Ticket> createHeap() {
-        return new BinHeap<>(comparator);
-    }
-    private Ticket applyTicketForm(TicketForm form) {
+    private Ticket applyTicketForm(TicketForm form,boolean edit,int oldCard) {
         TicketType typed = form.comboType.getValue();
-        int cardNumber = Integer.parseInt(form.cardNum.getText());
+        int cardNumber;
+        if(!edit) {
+            cardNumber = Integer.parseInt(form.cardNum.getText());
+        }else {
+            cardNumber=oldCard;
+        }
         String addname = form.name.getText();
         int off = Integer.parseInt(form.office.getText());
         int priOrity = form.priority.getValue();
@@ -956,7 +953,7 @@ public class MainGui extends Application {
         if (addname.isBlank() || addname.contains(";")) {
             throw new IllegalArgumentException("Incorrect field name");
         }
-        if(cardNumber<=0||off<0){
+        if( !edit &&(cardNumber<=0||off<0)){
             throw new IllegalArgumentException("Incorrect field value");
         }
         if (typed == TicketType.REGULAR) {

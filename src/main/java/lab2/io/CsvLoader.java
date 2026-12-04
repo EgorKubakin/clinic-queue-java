@@ -1,5 +1,6 @@
 package lab2.io;
 import lab2.exception.CsvException;
+import lab2.exception.SerialException;
 import lab2.heap.BinHeap;
 import lab2.io.serializable.SchemaVersions;
 import lab2.tickets.Ticket;
@@ -12,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.stream.Stream;
 
 public class CsvLoader {
@@ -64,6 +67,14 @@ public class CsvLoader {
             } catch (CsvException e) {
                 throw e;
             }
+        }
+        HashSet<Integer> counts=new HashSet<>();
+        for(int i = 0;i<tickets.getSize();i++){
+            Ticket ticket = tickets.get(i);
+            if (counts.contains(ticket.getCardNumber())) {
+                throw new SerialException("field Card Number is already been in tickets", SerialException.SerialErrCode.INCORRECT_FIELD);
+            }
+            counts.add(ticket.getCardNumber());
         }
         tickets.clearTrace();
         return new CsvLoadResult(tickets, errorCount,version);

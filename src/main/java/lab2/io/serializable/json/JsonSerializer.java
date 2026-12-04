@@ -9,9 +9,14 @@ import lab2.io.serializable.SerialFileClass;
 import lab2.io.serializable.Serializer;
 import lab2.io.serializable.TicketValidator;
 import lab2.tickets.Ticket;
+
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.HashSet;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import static lab2.io.serializable.SchemaVersions.CURRENT_VERSION;
 import static lab2.io.serializable.SchemaVersions.MIN_SUPPORTED_VERSION;
@@ -30,31 +35,51 @@ public class JsonSerializer implements Serializer {
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         mapper.enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
         mapper.disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+        mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
     @Override
     public void save(Path path, BinHeap<Ticket> heap, int version) throws SerialException {
-        if(heap==null){
+        byte[] bytes = save(heap, version);
+        try (FileOutputStream out = new FileOutputStream(path.toFile())) {
+            out.write(bytes);
+        } catch (IOException e) {
+            throw new SerialException(e.getMessage(), SerialException.SerialErrCode.FILE_IO, e);
+        }
+    }
+
+    @Override
+    public byte[] save(BinHeap<Ticket> heap, int version) throws SerialException {
+        if (heap == null) {
             throw new SerialException("heap is null", SerialException.SerialErrCode.UNKNOW_CLASS);
         }
         if (version < MIN_SUPPORTED_VERSION || version > CURRENT_VERSION) {
             throw new SerialException("Unsupported target version: " + version, SerialException.SerialErrCode.UNSUPPORTED_VERSION);
         }
         Ticket[] tickets = getArrTickets(heap);
-        SerialFileClass serial = new SerialFileClass(CURRENT_VERSION,tickets);
+        SerialFileClass serial = new SerialFileClass(CURRENT_VERSION, tickets);
         JsonNode node = mapper.valueToTree(serial);
-        MigrationManager.checkDownMigration(node,version,checkAndGetVersion(node));
+        MigrationManager.checkDownMigration(node, version, checkAndGetVersion(node));
         try {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(path.toFile(),node);
+            return mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(node);
         } catch (IOException e) {
-            throw new SerialException(e.getMessage(), SerialException.SerialErrCode.FILE_IO,e);
+            throw new SerialException(e.getMessage(), SerialException.SerialErrCode.FILE_IO, e);
         }
-
     }
     @Override
     public BinHeap<Ticket> load(Path path, Comparator<Ticket> comparator) throws SerialException {
+        byte[] res;
+        try{
+             res= Files.readAllBytes(path);
+        } catch (IOException e) {
+            throw new SerialException("Incorrect file",SerialException.SerialErrCode.FILE_IO);
+        }
+        return load(res, comparator);
+    }
+    @Override
+    public BinHeap<Ticket> load(byte[] path, Comparator<Ticket> comparator) throws SerialException {
         SerialFileClass serial;
         try{
-            JsonNode node =   mapper.readTree(path.toFile());
+            JsonNode node =   mapper.readTree(path);
             loadVersion = checkAndGetVersion(node);
             MigrationManager.checkUpMigration(node,loadVersion);
             validateJsonTypes(node);
@@ -79,6 +104,13 @@ public class JsonSerializer implements Serializer {
                 TicketValidator.validate(tickets[i], i);
                 heap.add(tickets[i]);
             }
+        HashSet<Integer> counts=new HashSet<>();
+        for (Ticket ticket : tickets) {
+            if (counts.contains(ticket.getCardNumber())) {
+                throw new SerialException("field Card Number is already been in tickets", SerialException.SerialErrCode.DUPLICATE_CARD_NUMBER);
+            }
+            counts.add(ticket.getCardNumber());
+        }
         return heap;
 
     }

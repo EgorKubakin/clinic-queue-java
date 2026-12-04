@@ -75,10 +75,15 @@ public class MigrationManager {
     }
     private static JsonNode getArray(JsonNode root) throws SerialException {
         JsonNode array;
-        if(root.hasNonNull("tickets")&&root.get("tickets").isArray()) {
+        if (root.hasNonNull("tickets") && root.get("tickets").isArray()) {
             array = root.get("tickets");
+            for (JsonNode ticket : array) {
+                if (!ticket.isObject()) {
+                    throw new SerialException("Ticket must be a JSON object", SerialException.SerialErrCode.INCORRECT_FIELD);
+                }
+            }
             return array;
-        }else {
+        } else {
             throw new SerialException("Incorrect field Tickets", SerialException.SerialErrCode.INCORRECT_FIELD);
         }
     }

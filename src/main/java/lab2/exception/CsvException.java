@@ -8,7 +8,8 @@ public class CsvException extends Exception {
         EMPTY_FIELD,
         INVALID_PRIORITY,
         INVALID_CONFIRMED_VALUE,
-        UNSUPPORTED_VERSION
+        UNSUPPORTED_VERSION,
+        INCORRECT_FIELD
     }
 
     private final int lineNumber;

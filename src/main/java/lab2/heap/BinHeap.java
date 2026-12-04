@@ -118,9 +118,13 @@ public class BinHeap<T> {
 
     public BinHeap<T> copy() {
         BinHeap<T> copy = new BinHeap<>(comparator);
+
         copy.capacity = this.capacity;
         copy.size = this.size;
         copy.arr = Arrays.copyOf(this.arr, this.capacity);
+        copy.visited = this.visited == null ? null : Arrays.copyOf(this.visited, this.visited.length);
+        copy.sizeVisited = this.sizeVisited;
+        copy.lastIndex = this.lastIndex;
         return copy;
     }
 
@@ -255,5 +259,15 @@ public class BinHeap<T> {
             return index2;
         }
         return index1;
+    }
+    public void replace(int index, T value) {
+        checkIndex(index);
+
+        if (value == null) {
+            throw new IllegalArgumentException("Value cannot be null");
+        }
+
+        arr[index] = value;
+        updatePosition(index);
     }
 }

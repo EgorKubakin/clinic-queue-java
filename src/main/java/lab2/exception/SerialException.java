@@ -12,7 +12,8 @@ public class SerialException extends IOException {
         FILE_IO("Failed to read or write the file"),
         UNKNOW_CLASS("Unknown ticket type"),
         CAST_CLASS("Invalid object type in file"),
-        UNSUPPORTED_VERSION("Unsupported file version");
+        UNSUPPORTED_VERSION("Unsupported file version"),
+        DUPLICATE_CARD_NUMBER("Duplicate card number");
 
         private final String shortMessage;
 
