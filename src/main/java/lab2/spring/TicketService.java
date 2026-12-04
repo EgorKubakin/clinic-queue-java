@@ -135,6 +135,7 @@ public class TicketService {
         if(tickets==null){
             throw new TicketServiceException("Array is null", TicketServiceException.ServiceCode.INCORRECT_FIELD);
         }
+        tickets.clearTrace();
         store.setHeap(tickets);
         notifyListeners();
     }

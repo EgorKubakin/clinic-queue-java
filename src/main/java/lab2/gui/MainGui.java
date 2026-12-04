@@ -598,7 +598,6 @@ public class MainGui extends Application {
                 progressBar.setProgress(1);
                 percentProgress.setText("100%");
                 service.replaceAll(load.getValue());
-                service.getHeap().clearTrace();
                 Alert alert = new Alert(Alert.AlertType.INFORMATION);
                 alert.setTitle("Load information");
                 alert.setHeaderText("Table is successful loaded");
