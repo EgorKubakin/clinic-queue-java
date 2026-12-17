@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main, lab4]
+    branches: [main, lab6]
   pull_request:
     branches: [main]
 
@@ -21,4 +21,6 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v6.4.1
       - name: Build and run JUnit tests
-        run: ./gradlew --no-daemon clean build
+        run: |
+          ./ClinicQueueServer/gradlew -p ClinicQueueServer --no-daemon clean build
+          ./ClinicQueueClient/gradlew -p ClinicQueueClient --no-daemon clean build

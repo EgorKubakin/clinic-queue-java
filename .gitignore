@@ -19,3 +19,10 @@ out/
 # Eclipse
 .project
 .classpath
+
+# Local files
+*.log
+*.tmp
+.env
+.env.*
+.vscode/
